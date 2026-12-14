@@ -1,8 +1,11 @@
 {
   "$schema": "https://langgra.ph/schema.json",
   "python_version": "3.12",
-  "dependencies": ["."],
+  "dependencies": [
+    "."
+  ],
   "graphs": {
+    "bluescholar": "./src/bluescholar/ai/graphs/workflow/graph.py:graph",
     "grading": "./src/bluescholar/ai/graphs/grading/graph.py:graph",
     "rubric_draft": "./src/bluescholar/ai/graphs/rubric_draft/graph.py:graph",
     "paper_extract": "./src/bluescholar/ai/graphs/paper_extract/graph.py:graph",
