@@ -218,13 +218,13 @@ API_DIR = Path(__file__).resolve().parents[2]
 
 @app.command()
 def studio(port: int = 2024, fake_llm: bool = typer.Option(False, "--fake-llm", help="Use the offline fake provider")) -> None:
-    """Serve the five agents for LangSmith Studio (`langgraph dev`). Needs `pip install -e '.[studio]'`."""
+    """Serve the agents and the end-to-end bluescholar workflow for LangSmith Studio (`langgraph dev`). Needs `pip install -e '.[studio]'`."""
     import shutil
 
     exe = shutil.which("langgraph") or str(Path(sys.executable).parent / "langgraph")
     if not Path(exe).exists():
         raise typer.BadParameter("langgraph-cli is not installed: pip install -e '.[studio]'")
-    env = {**os.environ, **({"LLM_FAKE": "true"} if fake_llm else {})}
+    env = {**os.environ, "DEV_AUTH": "true", **({"LLM_FAKE": "true"} if fake_llm else {})}  # local only; the bluescholar workflow calls the API as seed users
     host = get_settings().langsmith_endpoint.replace("://api.", "://").replace("://eu.api.", "://eu.").replace(
         "://apac.api.", "://apac.")
     typer.echo(f"Studio: {host}/studio/?baseUrl=http://127.0.0.1:{port}")
@@ -245,23 +245,12 @@ def studio_input(graph: str = typer.Argument("grading", help="bluescholar | grad
         _echo({"input": {"text": "Q1. Define a stack. [4]\nQ2. Explain binary search. [6]", "page_blob_ids": []}})
         return
     if graph == "bluescholar":
-        with _owner_conn() as conn:
-            rows = conn.execute("""
-                select a.crop_blob_ids, s.exam_id, a.institution_id from intake.answer a
-                  join intake.script s on s.id = a.script_id
-                 where cardinality(a.crop_blob_ids) > 0 order by a.created_at desc limit 4""").fetchall()
-        answers = [{"answer_id": None, "question_label": "Q1" if i % 2 == 0 else "Q2",
-                    "crop_blob_ids": [str(c) for c in dict.fromkeys(r[0])]} for i, r in enumerate(rows)]
-        answers.append({"answer_id": None, "question_label": "Q2", "crop_blob_ids": []})   # a blank answer
-        out: dict = {"input": {
-            "paper_text": "Q1. Define a stack and give its two main operations. [4]\n"
-                          "Q2. Explain binary search and state its time complexity. [6]",
+        _echo({"input": {
+            "paper_text": "Q1. Explain a stack and its two main operations. [5]\n"
+                          "Q2. Explain binary search and its time complexity. [5]",
             "model_answers": {"Q1": "A LIFO structure; push adds to the top, pop removes from the top.",
                               "Q2": "Repeatedly halve a sorted range by comparing with the middle; O(log n)."},
-            "cos": [], "step": 0.5, "pages": [], "answers": answers, "review": False, "forbidden_terms": []}}
-        if rows:
-            out["configurable"] = {"institution_id": str(rows[0][2]), "exam_id": str(rows[0][1])}
-        _echo(out)
+            "students": 3, "external_marks": True, "indirect": {"CO1": 2.4, "CO2": 2.0}, "gates": "auto"}})
         return
     with _owner_conn() as conn:
         row = conn.execute("""

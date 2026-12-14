@@ -75,33 +75,79 @@ Graphs (`langgraph.json`):
 
 | Graph | What it does | `studio-input` |
 |---|---|---|
-| `bluescholar` | The whole workflow, end to end (below) | yes |
+| `bluescholar` | The whole board workflow N01-N20, ingestion to attainment outputs (below) | yes |
 | `paper_extract` | Question paper → question tree | yes |
 | `rubric_draft` | Question → rubric whose marks sum to the max (one retry) | yes |
 | `page_classify` | Unlabelled script page → question label, or exception | no |
 | `grading` | Answer crops → two grading passes → verdict and confidence tier | yes |
 | `mapping_suggest` | Spreadsheet headers → column mapping | no |
 
-The `bluescholar` workflow (left to right):
+The `bluescholar` workflow follows the board "BlueScholar AI workflow: ingestion to attainment
+outputs", one node per card (N01-N20), left to right:
 
 ```mermaid
 graph LR
-  start([start]) --> extract_paper --> plan_rubrics
-  plan_rubrics -.->|one per question| draft_rubric --> faculty_review
-  plan_rubrics -.->|no questions| summarize
-  faculty_review -.->|one per page| classify_page --> route_answers
-  faculty_review -.->|no pages| route_answers
-  route_answers -.->|one per answer| grade_answer --> summarize
-  route_answers -.->|no answers| summarize
-  summarize --> e([end])
+  start([start]) --> N01[N01 outcome map import<br/>AI: mapping_suggest]
+  start --> N04[N04 roster import]
+  N01 --> N02[N02 paper structuring, CO tags, rubric drafts<br/>AI: paper_extract, rubric_draft]
+  N02 --> N03{{N03 rubric approval and lock<br/>faculty gate}}
+  N03 --> N05[N05 booklets and cover sheets]
+  N04 --> N05
+  N05 --> N06[N06 script intake and segmentation]
+  N05 --> N15[N15 external marks import]
+  N06 --> N07[N07-N11 AI grading<br/>AI: grading, 2 passes, tiers]
+  N07 --> N12{{N12 calibration gate}}
+  N12 --> N13{{N13 review queue}}
+  N13 --> N14[N14 final marks]
+  N14 --> N16{{N16 publish and lock<br/>HoD gate}}
+  N15 --> N16
+  N16 --> N17[N17 attainment engine]
+  N17 --> N18{{N18 gap review}}
+  N17 --> N19[N19 student skill record<br/>preview, after MVP]
+  N18 --> N20[N20 reports, exports, dashboards]
+  N20 --> e([end])
+  N19 --> e
 ```
 
-Each step calls the matching agent above, so in LangSmith their traces nest inside the workflow run.
-Input: `paper_text` or `paper_page_ids`, plus optional `model_answers`, `cos`, `step`, `pages` and
-`answers` (`question_label`, `crop_blob_ids`). With `"review": true` the run pauses after rubric
-drafting; resume it to approve, or resume with `{"rubrics": {...}}` to replace drafts. The output
-`summary` gives the counts and confidence tiers. The workflow writes nothing to the database. The
-app itself runs these steps as separate jobs, with faculty approval and the exam lock in between.
+Each node drives the real system: it calls the API in-process as a seed user and runs the
+background jobs it queued, like `bluescholar demo`. So every AI step runs its agent
+(`mapping_suggest`, `paper_extract`, `rubric_draft`, `grading`) on the college key. Each agent run
+is traced in LangSmith as a separate trace.
+
+| Node | Board card | What runs |
+|---|---|---|
+| `n01_outcome_map_import` | 01 + input NBA workbook | accreditation import: detect sheets, AI mapping if needed, preview, commit |
+| `n04_roster_import` | 04 + input roster | roster import with diff, commit |
+| `n02_paper_structuring_and_rubric_drafts` | 02 + input paper, model answers | `paper:extract`, CO tags, `rubrics:draft` per leaf |
+| `n03_rubric_approval_and_lock` | 03 (faculty gate) | approve rubrics, lock exam (pins the matrix) |
+| `n05_booklets` | 05 | `generate_booklets` job |
+| `n06_script_intake` | 06 + input scans | synthetic scans, rasterise, identify, segment, exceptions |
+| `n07_n11_ai_grading` | 07-11 + input college key | estimate, `grade_answer` jobs: context, gateway, 2 passes, validation, tiers |
+| `n12_calibration_gate` | 12 (faculty gate) | blind sample, agreement, bulk-accept unlock |
+| `n13_review_queue` | 13 (faculty gate) | pending queue by tier |
+| `n14_final_marks` | 14 | accept or override into `final_mark` |
+| `n15_external_marks_import` | 15 + input external marks | external exam, marks CSV import, publish |
+| `n16_publish_and_lock` | 16 (HoD gate) | publish, which fires `compute_attainment` |
+| `n17_attainment_engine` | 17 + input config, indirect | indirect values, recompute, snapshot, CO and PO values |
+| `n18_gap_review` | 18 (faculty) | "action taken" for COs below target |
+| `n19_student_skill_record` | 19 (PRD P1, after MVP) | per-student CO % from final marks; read-only preview, not stored |
+| `n20_reports_and_exports` | 20 + outputs O1-O5 | marks sheet, CO table (xlsx, pdf), PO table, program summary, dashboard numbers |
+
+Input (`bluescholar studio-input bluescholar`): `paper_text`, `model_answers`, `students` (1-3),
+`external_marks`, `indirect` (CO code: 0-3), `gates`. With `"gates": "auto"`, the gates approve
+rubrics and accept every AI mark, and the AI mark stands in for the faculty blind grade. With
+`"gates": "pause"`, the run stops at N03, N12, N13, N16 and N18; resume each to continue:
+- N03: `{"reject": ["Q2"]}` stops the lock.
+- N12: `{answer_id: marks}` gives the faculty blind grades.
+- N13: `{answer_id: marks}` overrides AI marks.
+- N18: `{CO code: action}` records the action taken.
+
+The output gives ids, counts and attainment numbers only, never student names or roll numbers.
+
+Unlike the other graphs, this one **writes to the database** it points at, as the demo does. Use
+the dev database with the seed data (`bluescholar db reset` cleans it). Each run adds an exam,
+an external exam and a draft CO-PO matrix version from the outcome import. `bluescholar studio`
+sets `DEV_AUTH=true` for this; the dev server listens on 127.0.0.1 only.
 
 Open the Studio link, pick a graph, paste the `input`,
 and put the `configurable` fields in the run's configuration. Studio runs have no job, so each agent
