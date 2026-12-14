@@ -164,10 +164,14 @@ def db_test() -> None:
 
 
 @db_app.command("create-login-roles")
-def db_create_login_roles(password: str = typer.Option("bs-dev", help="Password for all three dev logins")) -> None:
+def db_create_login_roles(password: str = typer.Option("", help="Password for all three logins (default: random)")) -> None:
     """Create bs_api_login / bs_worker_login / bs_reporting_login (dev) and print the DSNs to put in .env."""
     from psycopg import sql
+    import secrets
+
     from psycopg.conninfo import conninfo_to_dict
+
+    password = password or secrets.token_urlsafe(18)
 
     with _owner_conn() as conn:
         for login, role in (("bs_api_login", "bs_api"), ("bs_worker_login", "bs_worker"),

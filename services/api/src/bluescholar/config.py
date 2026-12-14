@@ -41,8 +41,10 @@ class Settings(BaseSettings):
 
     # Secrets. master_key wraps per-institution data keys for BYOK LLM keys;
     # qr_signing_key signs cover-sheet QR codes. 32 bytes, base64.
-    master_key: str = Field(default_factory=lambda: base64.b64encode(b"dev-master-key-change-me-32bytes").decode())
-    qr_signing_key: str = Field(default_factory=lambda: base64.b64encode(b"dev-qr-signing-key-change-me-32b").decode())
+    # Required in prod. In dev/test, random keys are generated once and kept in
+    # .data/dev-keys.json (gitignored) so encrypted values survive restarts.
+    master_key: str | None = None
+    qr_signing_key: str | None = None
 
     # LLM
     llm_fake: bool = Field(False, description="Use the deterministic offline provider (CLI demo, tests)")
@@ -80,11 +82,25 @@ class Settings(BaseSettings):
 
     @property
     def master_key_bytes(self) -> bytes:
-        return _key(self.master_key)
+        return _key(self.master_key or self._dev_key("master_key"))
 
     @property
     def qr_key_bytes(self) -> bytes:
-        return _key(self.qr_signing_key)
+        return _key(self.qr_signing_key or self._dev_key("qr_signing_key"))
+
+    def _dev_key(self, name: str) -> str:
+        if self.env == "prod":
+            raise RuntimeError(f"{name.upper()} must be set in prod (32 random bytes, base64)")
+        import json
+
+        path = REPO_ROOT / ".data" / "dev-keys.json"
+        keys = json.loads(path.read_text()) if path.exists() else {}
+        if name not in keys:
+            keys[name] = base64.b64encode(os.urandom(32)).decode()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(keys))
+            path.chmod(0o600)
+        return keys[name]
 
 
 def _key(value: str) -> bytes:

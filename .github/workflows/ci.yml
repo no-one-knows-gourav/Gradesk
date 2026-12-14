@@ -9,14 +9,14 @@ jobs:
     services:
       postgres:
         image: postgres:16
-        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: bs_test }
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: bs_test }   # throwaway CI container: no password
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Migrate, seed and run database tests
-        env: { DATABASE_URL: "postgres://postgres:postgres@localhost:5432/bs_test" }
+        env: { DATABASE_URL: "postgres://postgres@localhost:5432/bs_test" }
         run: supabase/scripts/db_test.sh
 
   api:
@@ -24,15 +24,15 @@ jobs:
     services:
       postgres:
         image: postgres:16
-        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: bs_ci }
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: bs_ci }   # throwaway CI container: no password
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DATABASE_URL_OWNER: postgresql://postgres:postgres@localhost:5432/bs_ci
-      DATABASE_URL_API: postgresql://bs_api_login:bs-dev@localhost:5432/bs_ci
-      DATABASE_URL_WORKER: postgresql://bs_worker_login:bs-dev@localhost:5432/bs_ci
-      DATABASE_URL_REPORTING: postgresql://bs_reporting_login:bs-dev@localhost:5432/bs_ci
+      DATABASE_URL_OWNER: postgresql://postgres@localhost:5432/bs_ci
+      DATABASE_URL_API: postgresql://bs_api_login@localhost:5432/bs_ci
+      DATABASE_URL_WORKER: postgresql://bs_worker_login@localhost:5432/bs_ci
+      DATABASE_URL_REPORTING: postgresql://bs_reporting_login@localhost:5432/bs_ci
       BS_INTEGRATION: "1"
     defaults: { run: { working-directory: services/api } }
     steps:
