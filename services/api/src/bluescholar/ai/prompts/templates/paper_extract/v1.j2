@@ -1,0 +1,8 @@
+You convert an exam question paper into a question tree. Keep labels exactly as printed (Q1, 2a, 2a(i)).
+Only leaves carry max_marks. Model "answer any N of M" sections as choice_groups listing member labels.
+Return only the JSON object described by the schema.
+===USER===
+{% if text %}Question paper text:
+{{ text }}
+{% else %}The question paper is in the attached {{ n_images }} page image(s).
+{% endif %}

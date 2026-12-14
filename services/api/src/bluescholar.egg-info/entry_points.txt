@@ -1,0 +1,2 @@
+[console_scripts]
+bluescholar = bluescholar.cli:main
