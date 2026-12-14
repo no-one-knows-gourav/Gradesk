@@ -212,6 +212,57 @@ def jobs_drain() -> None:
     asyncio.run(main())
 
 
+# ============================================================================ LangSmith Studio
+API_DIR = Path(__file__).resolve().parents[2]
+
+
+@app.command()
+def studio(port: int = 2024, fake_llm: bool = typer.Option(False, "--fake-llm", help="Use the offline fake provider")) -> None:
+    """Serve the five agents for LangSmith Studio (`langgraph dev`). Needs `pip install -e '.[studio]'`."""
+    import shutil
+
+    exe = shutil.which("langgraph") or str(Path(sys.executable).parent / "langgraph")
+    if not Path(exe).exists():
+        raise typer.BadParameter("langgraph-cli is not installed: pip install -e '.[studio]'")
+    env = {**os.environ, **({"LLM_FAKE": "true"} if fake_llm else {})}
+    host = get_settings().langsmith_endpoint.replace("://api.", "://").replace("://eu.api.", "://eu.").replace(
+        "://apac.api.", "://apac.")
+    typer.echo(f"Studio: {host}/studio/?baseUrl=http://127.0.0.1:{port}")
+    raise typer.Exit(subprocess.call([exe, "dev", "--port", str(port), "--no-browser"], cwd=API_DIR, env=env))
+
+
+@app.command("studio-input")
+def studio_input(graph: str = typer.Argument("grading", help="grading | rubric_draft | paper_extract"),
+                 answer_id: str = typer.Option("", help="grading: answer to load (default: latest graded one)")) -> None:
+    """Print a ready-to-paste Studio input (and configurable) built from the dev database.
+    Student names and roll numbers are never included."""
+    if graph == "rubric_draft":
+        _echo({"input": {"question": {"label": "Q1", "body": "Explain a stack and its two main operations.",
+                                      "max_marks": 5, "bloom_level": 2}, "cos": [], "model_answer": "",
+                         "step": 0.5, "attempts": 0}})
+        return
+    if graph == "paper_extract":
+        _echo({"input": {"text": "Q1. Define a stack. [4]\nQ2. Explain binary search. [6]", "page_blob_ids": []}})
+        return
+    with _owner_conn() as conn:
+        row = conn.execute("""
+            select a.id, a.crop_blob_ids, q.id as question_id, q.label, q.body, q.max_marks, r.body as rubric,
+                   s.exam_id, a.institution_id
+              from intake.answer a join intake.script s on s.id = a.script_id
+              join assessment.question q on q.id = a.question_id
+              join assessment.rubric r on r.question_id = q.id and r.status = 'approved'
+             where cardinality(a.crop_blob_ids) > 0 and (%s = '' or a.id::text = %s)
+             order by a.created_at desc limit 1""", (answer_id, answer_id)).fetchone()
+    if row is None:
+        raise typer.BadParameter("no answer with crops and an approved rubric; run `bluescholar demo` first")
+    aid, crops, qid, label, body, mx, rubric, exam, inst = row
+    _echo({"input": {"answer_id": str(aid), "question": {"label": label, "body": body or "", "max_marks": float(mx)},
+                     "graded_label": None, "rubric": rubric, "anchors": [],
+                     "crop_blob_ids": [str(c) for c in dict.fromkeys(crops)], "dual_pass": True,
+                     "forbidden_terms": [], "passes": []},
+           "configurable": {"institution_id": str(inst), "exam_id": str(exam), "question_id": str(qid)}})
+
+
 # ============================================================================ in-process API client
 @asynccontextmanager
 async def _app_ctx(run_jobs: bool = False):  # noqa: ANN202

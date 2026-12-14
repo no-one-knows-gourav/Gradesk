@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     langsmith_endpoint: str = "https://api.smith.langchain.com"
     langsmith_hide_content: bool = Field(False, description="Send only timings/tokens/metadata, no prompts or outputs")
 
+    # LangSmith Studio (`langgraph dev`): college whose BYOK key, budget and prices a Studio run uses
+    # when the run does not set configurable.institution_id. Default: seed college A.
+    studio_institution_id: str = "00000000-0000-7000-8000-0000000000a1"
+
     # Jobs
     run_jobs_in_api: bool = True
     job_concurrency: int = 8

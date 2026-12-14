@@ -113,8 +113,8 @@ class Database:
 
     async def open(self) -> None:
         await self.api.open(wait=True)
-        await self.worker.open(wait=True)
         await self.reporting.open(wait=False)
+        await self.worker.open(wait=True)   # last: tx() treats an open worker pool as "all open"
 
     async def close(self) -> None:
         await self.api.close()
@@ -129,6 +129,13 @@ class Database:
         for the pre-tenant calls (``core.resolve_caller``, ``platform.claim_jobs``),
         which are SECURITY DEFINER functions with their own narrow access.
         """
+        if not self.worker._opened:   # lazily opened (LangSmith Studio / scripts)
+            import asyncio
+
+            lock = self.__dict__.setdefault("_open_lock", asyncio.Lock())
+            async with lock:
+                if not self.worker._opened:
+                    await self.open()
         p = {"api": self.api, "worker": self.worker, "reporting": self.reporting}[pool]
         async with p.connection() as conn, conn.transaction():
             await conn.execute(_CONTEXT_SQL, _context_params(ctx))

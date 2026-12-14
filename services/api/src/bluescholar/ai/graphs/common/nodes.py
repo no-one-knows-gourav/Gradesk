@@ -22,7 +22,35 @@ class GraphDeps:
 
 
 def deps(config: RunnableConfig) -> GraphDeps:
-    return config["configurable"]["deps"]
+    """Dependencies for a node. Jobs pass them in ``run_config``; when a graph is run
+    from LangSmith Studio (``langgraph dev``) there is no job, so they are built from
+    the run's configurable fields instead: ``institution_id`` (default
+    STUDIO_INSTITUTION_ID), ``exam_id``, ``question_id``, ``credential_id``, ``model``."""
+    conf = config.get("configurable") or {}
+    if "deps" in conf:
+        return conf["deps"]
+    from bluescholar.config import get_settings
+
+    def uid(key: str) -> uuid.UUID | None:
+        return uuid.UUID(str(conf[key])) if conf.get(key) else None
+
+    return GraphDeps(db=studio_db(), institution_id=uid("institution_id") or uuid.UUID(get_settings().studio_institution_id),
+                     exam_id=uid("exam_id"), question_id=uid("question_id"), credential_id=uid("credential_id"),
+                     model=conf.get("model"))
+
+
+_studio_db: Database | None = None
+
+
+def studio_db() -> Database:
+    """One shared Database for graphs run outside the job runner; pools open on first use."""
+    global _studio_db
+    if _studio_db is None:
+        from bluescholar.main import make_db
+        from bluescholar.config import get_settings
+
+        _studio_db = make_db(get_settings())
+    return _studio_db
 
 
 def run_config(d: GraphDeps, thread: str | None = None, *, tags: list[str] | None = None) -> dict:

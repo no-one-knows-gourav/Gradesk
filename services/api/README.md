@@ -47,6 +47,27 @@ Never sent: the student's name and roll number (`forbidden_terms`), API keys, ra
 (shown as `<image … bytes>`). `LANGSMITH_HIDE_CONTENT=true` also drops prompts, transcripts and outputs.
 If LangSmith is down or the key is wrong, runs are dropped with a warning; grading is unaffected.
 
+## LangSmith Studio
+
+See and run the five agents (`grading`, `rubric_draft`, `paper_extract`, `page_classify`,
+`mapping_suggest`) as graphs in LangSmith Studio:
+
+```bash
+.venv/bin/pip install -e '.[studio]'
+.venv/bin/bluescholar studio --fake-llm      # prints the Studio URL for your LangSmith region
+.venv/bin/bluescholar studio-input grading   # a ready input + configurable from the demo data
+```
+
+Open the printed URL (`…/studio/?baseUrl=http://127.0.0.1:2024`), pick a graph, paste the `input`,
+and put the `configurable` fields in the run's configuration. Studio runs have no job, so each agent
+builds its own database connection; it uses the college in `configurable.institution_id`
+(default `STUDIO_INSTITUTION_ID`, the seed college) for its LLM key, budget and metering.
+Needs the database settings in `.env` and, without `--fake-llm`, a valid key on that college.
+
+Studio's own trace of a run is sent by the dev server, not through BlueScholar's scrubbing client
+(model calls inside it still are). Use synthetic data in Studio; `studio-input` never includes
+names or roll numbers.
+
 ## Tests
 
 ```bash
