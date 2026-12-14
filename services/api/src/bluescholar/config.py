@@ -1,0 +1,108 @@
+"""Settings, read from environment variables or a .env file (see .env.example)."""
+
+from __future__ import annotations
+
+import base64
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Monorepo root (supabase/ migrations, .env, .data/). Override with REPO_ROOT for non-editable installs (Docker).
+REPO_ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[4])
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(".env", str(REPO_ROOT / ".env")), extra="ignore")
+
+    env: str = Field("dev", description="dev | test | prod")
+
+    # Database: one DSN per DB role (Data layer -> Access model). In dev both may
+    # point at the same superuser DSN; `bluescholar db create-login-roles` makes real ones.
+    database_url_api: str = "postgresql://postgres@localhost:5432/bluescholar"
+    database_url_worker: str | None = None
+    database_url_reporting: str | None = None  # bs_reporting: attainment + exports reads
+    database_url_owner: str | None = None  # migrations only (bs_owner / postgres)
+    db_pool_max: int = 16
+
+    # Auth
+    supabase_url: str | None = None
+    supabase_jwt_secret: str | None = None          # HS256 secret of the Supabase project
+    supabase_service_role_key: str | None = None    # storage signing only, never DB access
+    dev_auth: bool = Field(False, description="Accept `X-Dev-User: <app_user_id>` instead of a JWT (dev/CLI only)")
+
+    # Files: `local` keeps objects under storage_dir and signs URLs itself; `supabase` uses Storage.
+    storage_backend: str = "local"
+    storage_dir: Path = REPO_ROOT / ".data" / "storage"
+    storage_bucket: str = "bluescholar"
+    public_base_url: str = "http://localhost:8000"
+
+    # Secrets. master_key wraps per-institution data keys for BYOK LLM keys;
+    # qr_signing_key signs cover-sheet QR codes. 32 bytes, base64.
+    master_key: str = Field(default_factory=lambda: base64.b64encode(b"dev-master-key-change-me-32bytes").decode())
+    qr_signing_key: str = Field(default_factory=lambda: base64.b64encode(b"dev-qr-signing-key-change-me-32b").decode())
+
+    # LLM
+    llm_fake: bool = Field(False, description="Use the deterministic offline provider (CLI demo, tests)")
+    llm_max_in_flight: int = 8
+    llm_timeout_seconds: float = 120
+
+    # LangSmith tracing (ai/tracing.py). Off unless both are set.
+    langsmith_tracing: bool = False
+    langsmith_api_key: str | None = None
+    langsmith_project: str = "bluescholar"
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_hide_content: bool = Field(False, description="Send only timings/tokens/metadata, no prompts or outputs")
+
+    # Jobs
+    run_jobs_in_api: bool = True
+    job_concurrency: int = 8
+    booklet_pages: int = 8
+
+    # Integrations
+    resend_api_key: str | None = None
+    email_from: str = "BlueScholar <noreply@bluescholar.example>"
+    sentry_dsn: str | None = None
+
+    @property
+    def worker_dsn(self) -> str:
+        return self.database_url_worker or self.database_url_api
+
+    @property
+    def reporting_dsn(self) -> str:
+        return self.database_url_reporting or self.worker_dsn
+
+    @property
+    def owner_dsn(self) -> str:
+        return self.database_url_owner or self.database_url_api
+
+    @property
+    def master_key_bytes(self) -> bytes:
+        return _key(self.master_key)
+
+    @property
+    def qr_key_bytes(self) -> bytes:
+        return _key(self.qr_signing_key)
+
+
+def _key(value: str) -> bytes:
+    raw = base64.b64decode(value)
+    if len(raw) != 32:
+        raise ValueError("keys must be 32 bytes, base64-encoded")
+    return raw
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def reset_settings(**overrides: object) -> Settings:
+    """Used by the CLI to apply flags before anything reads settings."""
+    for k, v in overrides.items():
+        if v is not None:
+            os.environ[k.upper()] = str(v)
+    get_settings.cache_clear()
+    return get_settings()
